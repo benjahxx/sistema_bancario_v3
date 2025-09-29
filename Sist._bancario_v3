@@ -1,0 +1,328 @@
+import textwrap
+from abc import ABC, abstractmethod, abstractproperty
+from datetime import datetime
+
+
+class EntidadeCliente:
+    def __init__(self, endereco_completo):
+        self.endereco_completo = endereco_completo
+        self.contas_associadas = []
+
+    def executar_operacao(self, conta_alvo, operacao_financeira):
+        operacao_financeira.registrar_operacao(conta_alvo)
+
+    def vincular_conta(self, nova_conta):
+        self.contas_associadas.append(nova_conta)
+
+
+class ClientePessoaFisica(EntidadeCliente):
+    def __init__(self, nome_completo, data_nascimento, identificador_fiscal, endereco_completo):
+        super().__init__(endereco_completo)
+        self.nome_completo = nome_completo
+        self.data_nascimento = data_nascimento
+        self.identificador_fiscal = identificador_fiscal
+
+
+class ContaBancaria:
+    def __init__(self, numero_conta, titular_conta):
+        self._saldo_atual = 0
+        self._numero_conta = numero_conta
+        self._codigo_agencia = "0001"
+        self._titular_conta = titular_conta
+        self._registro_atividades = RegistroAtividades()
+
+    @classmethod
+    def criar_nova_conta(cls, titular_conta, numero_conta):
+        return cls(numero_conta, titular_conta)
+
+    @property
+    def saldo_atual(self):
+        return self._saldo_atual
+
+    @property
+    def numero_conta(self):
+        return self._numero_conta
+
+    @property
+    def codigo_agencia(self):
+        return self._codigo_agencia
+
+    @property
+    def titular_conta(self):
+        return self._titular_conta
+
+    @property
+    def registro_atividades(self):
+        return self._registro_atividades
+
+    def retirar_fundos(self, valor_retirada):
+        saldo_disponivel = self.saldo_atual
+        saldo_insuficiente = valor_retirada > saldo_disponivel
+
+        if saldo_insuficiente:
+            print("\n@@@ Operação falhou! Saldo insuficiente. @@@")
+
+        elif valor_retirada > 0:
+            self._saldo_atual -= valor_retirada
+            print("\n=== Retirada realizada com sucesso! ===")
+            return True
+
+        else:
+            print("\n@@@ Operação falhou! Valor de retirada inválido. @@@")
+
+        return False
+
+    def adicionar_fundos(self, valor_deposito):
+        if valor_deposito > 0:
+            self._saldo_atual += valor_deposito
+            print("\n=== Depósito realizado com sucesso! ===")
+        else:
+            print("\n@@@ Operação falhou! Valor de depósito inválido. @@@")
+            return False
+
+        return True
+
+
+class ContaCorrenteEspecial(ContaBancaria):
+    def __init__(self, numero_conta, titular_conta, limite_credito=500, limite_diario_saques=3):
+        super().__init__(numero_conta, titular_conta)
+        self._limite_credito = limite_credito
+        self._limite_diario_saques = limite_diario_saques
+
+    def retirar_fundos(self, valor_retirada):
+        saques_efetuados = len(
+            [atividade for atividade in self.registro_atividades.historico_transacoes if atividade["tipo"] == Retirada.__name__]
+        )
+
+        excedeu_limite_credito = valor_retirada > self._limite_credito
+        excedeu_limite_diario = saques_efetuados >= self._limite_diario_saques
+
+        if excedeu_limite_credito:
+            print("\n@@@ Operação falhou! O valor da retirada excede o limite de crédito. @@@")
+
+        elif excedeu_limite_diario:
+            print("\n@@@ Operação falhou! Número máximo de retiradas diárias excedido. @@@")
+
+        else:
+            return super().retirar_fundos(valor_retirada)
+
+        return False
+
+    def __str__(self):
+        return f"""\
+            Agência:\t{self.codigo_agencia}
+            C/C:\t\t{self.numero_conta}
+            Titular:\t{self.titular_conta.nome_completo}
+        """
+
+
+class RegistroAtividades:
+    def __init__(self):
+        self._historico_transacoes = []
+
+    @property
+    def historico_transacoes(self):
+        return self._historico_transacoes
+
+    def adicionar_atividade(self, atividade):
+        self._historico_transacoes.append(
+            {
+                "tipo": atividade.__class__.__name__,
+                "valor": atividade.valor_operacao,
+                "data": datetime.now().strftime("%d-%m-%Y %H:%M:%S"),
+            }
+        )
+
+
+class OperacaoFinanceira(ABC):
+    @property
+    @abstractproperty
+    def valor_operacao(self):
+        pass
+
+    @abstractmethod
+    def registrar_operacao(self, conta_alvo):
+        pass
+
+
+class Retirada(OperacaoFinanceira):
+    def __init__(self, valor):
+        self._valor_operacao = valor
+
+    @property
+    def valor_operacao(self):
+        return self._valor_operacao
+
+    def registrar_operacao(self, conta_alvo):
+        sucesso_operacao = conta_alvo.retirar_fundos(self.valor_operacao)
+
+        if sucesso_operacao:
+            conta_alvo.registro_atividades.adicionar_atividade(self)
+
+
+class Aporte(OperacaoFinanceira):
+    def __init__(self, valor):
+        self._valor_operacao = valor
+
+    @property
+    def valor_operacao(self):
+        return self._valor_operacao
+
+    def registrar_operacao(self, conta_alvo):
+        sucesso_operacao = conta_alvo.adicionar_fundos(self.valor_operacao)
+
+        if sucesso_operacao:
+            conta_alvo.registro_atividades.adicionar_atividade(self)
+
+
+def exibir_menu_principal():
+    opcoes_menu = """\n
+    ================ MENU DE OPERAÇÕES ================
+    [d]\tRealizar Depósito
+    [s]\tRealizar Saque
+    [e]\tVisualizar Extrato
+    [nc]\tCriar Nova Conta
+    [lc]\tListar Contas Existentes
+    [nu]\tCadastrar Novo Cliente
+    [q]\tSair do Sistema
+    => """
+    return input(textwrap.dedent(opcoes_menu))
+
+
+def buscar_cliente_por_id(identificador_fiscal, lista_clientes):
+    clientes_encontrados = [cliente for cliente in lista_clientes if cliente.identificador_fiscal == identificador_fiscal]
+    return clientes_encontrados[0] if clientes_encontrados else None
+
+
+def obter_conta_cliente(cliente_alvo):
+    if not cliente_alvo.contas_associadas:
+        print("\n@@@ Cliente não possui contas vinculadas! @@@")
+        return None
+
+    # Por simplicidade, retorna a primeira conta. Em um sistema real, permitiria a seleção.
+    return cliente_alvo.contas_associadas[0]
+
+
+def processar_deposito(lista_clientes):
+    identificador_fiscal = input("Informe o CPF do cliente: ")
+    cliente = buscar_cliente_por_id(identificador_fiscal, lista_clientes)
+
+    if not cliente:
+        print("\n@@@ Cliente não encontrado! @@@")
+        return
+
+    valor = float(input("Informe o valor do depósito: "))
+    operacao = Aporte(valor)
+
+    conta = obter_conta_cliente(cliente)
+    if conta:
+        cliente.executar_operacao(conta, operacao)
+
+
+def processar_saque(lista_clientes):
+    identificador_fiscal = input("Informe o CPF do cliente: ")
+    cliente = buscar_cliente_por_id(identificador_fiscal, lista_clientes)
+
+    if not cliente:
+        print("\n@@@ Cliente não encontrado! @@@")
+        return
+
+    valor = float(input("Informe o valor do saque: "))
+    operacao = Retirada(valor)
+
+    conta = obter_conta_cliente(cliente)
+    if conta:
+        cliente.executar_operacao(conta, operacao)
+
+
+def visualizar_extrato(lista_clientes):
+    identificador_fiscal = input("Informe o CPF do cliente: ")
+    cliente = buscar_cliente_por_id(identificador_fiscal, lista_clientes)
+
+    if not cliente:
+        print("\n@@@ Cliente não encontrado! @@@")
+        return
+
+    conta = obter_conta_cliente(cliente)
+    if conta:
+        print(conta.registro_atividades.gerar_extrato())
+        print(f"\nSaldo Atual:\n\tR$ {conta.saldo_atual:.2f}")
+
+
+def registrar_novo_cliente(lista_clientes):
+    identificador_fiscal = input("Informe o CPF (somente números): ")
+    if buscar_cliente_por_id(identificador_fiscal, lista_clientes):
+        print("\n@@@ Já existe um cliente cadastrado com este CPF! @@@")
+        return
+
+    nome_completo = input("Informe o nome completo: ")
+    data_nascimento = input("Informe a data de nascimento (dd-mm-aaaa): ")
+    endereco_completo = input("Informe o endereço (logradouro, nro - bairro - cidade/sigla estado): ")
+
+    novo_cliente = ClientePessoaFisica(nome_completo=nome_completo, data_nascimento=data_nascimento, identificador_fiscal=identificador_fiscal, endereco_completo=endereco_completo)
+
+    lista_clientes.append(novo_cliente)
+
+    print("\n=== Cliente cadastrado com sucesso! ===")
+
+
+def criar_nova_conta_bancaria(proximo_numero_conta, lista_clientes, lista_contas):
+    identificador_fiscal = input("Informe o CPF do cliente: ")
+    cliente = buscar_cliente_por_id(identificador_fiscal, lista_clientes)
+
+    if not cliente:
+        print("\n@@@ Cliente não encontrado, processo de criação de conta cancelado! @@@")
+        return
+
+    nova_conta = ContaCorrenteEspecial(proximo_numero_conta, cliente)
+    lista_contas.append(nova_conta)
+    cliente.vincular_conta(nova_conta)
+
+    print("\n=== Conta criada com sucesso! ===")
+
+
+def listar_todas_contas(lista_contas):
+    if not lista_contas:
+        print("\n@@@ Nenhuma conta cadastrada no sistema! @@@")
+        return
+    for conta in lista_contas:
+        print("=" * 100)
+        print(textwrap.dedent(str(conta)))
+
+
+def iniciar_sistema_bancario():
+    clientes_cadastrados = []
+    contas_cadastradas = []
+    contador_contas = 1
+
+    while True:
+        opcao_selecionada = exibir_menu_principal()
+
+        if opcao_selecionada == "d":
+            processar_deposito(clientes_cadastrados)
+
+        elif opcao_selecionada == "s":
+            processar_saque(clientes_cadastrados)
+
+        elif opcao_selecionada == "e":
+            visualizar_extrato(clientes_cadastrados)
+
+        elif opcao_selecionada == "nu":
+            registrar_novo_cliente(clientes_cadastrados)
+
+        elif opcao_selecionada == "nc":
+            criar_nova_conta_bancaria(contador_contas, clientes_cadastrados, contas_cadastradas)
+            contador_contas += 1
+
+        elif opcao_selecionada == "lc":
+            listar_todas_contas(contas_cadastradas)
+
+        elif opcao_selecionada == "q":
+            break
+
+        else:
+            print("\n@@@ Opção inválida, por favor selecione uma operação válida. @@@")
+
+
+if __name__ == "__main__":
+    iniciar_sistema_bancario()
